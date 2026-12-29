@@ -1,0 +1,12 @@
+.venv/
+client_secret.json
+client_secrets.json
+token.json
+upload_state.json
+schedule_state.json
+auto_process_state.json
+shorts_metadata.json
+upload.log
+schedule.log
+__pycache__/
+*.pyc

@@ -1,0 +1,22 @@
+{
+  "defaults": {
+    "category_id": "2",
+    "privacy": "unlisted",
+    "description": "Descrição padrão dos seus Shorts. Edite este texto com informações do seu canal."
+  },
+  "videos": [
+    {
+      "file": "01_exemplo.mp4",
+      "title": "Exemplo de Short #1 #Shorts",
+      "description": "Descrição opcional deste vídeo. Se omitida, usa a descrição padrão.",
+      "tags": ["shorts", "exemplo"],
+      "publish_at": null
+    },
+    {
+      "file": "02_exemplo.mp4",
+      "title": "Exemplo de Short #2 #Shorts",
+      "tags": ["shorts", "exemplo"],
+      "publish_at": null
+    }
+  ]
+}

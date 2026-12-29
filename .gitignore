@@ -1,0 +1,37 @@
+# Segredos / credenciais
+.env
+.env.*
+client_secret.json
+client_secrets.json
+token.json
+
+# Dados locais e estado de execução
+shorts_metadata.json
+upload_state.json
+schedule_state.json
+auto_process_state.json
+*.log
+
+# Fila real de links (use links.example.txt como modelo)
+pasta do youtube/fila/links.txt
+
+# Ambientes virtuais e caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Vídeos, mídia e arquivos pesados
+final/
+trabalho/
+backups/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.mp3
+
+# Sistema
+.DS_Store

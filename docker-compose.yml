@@ -1,0 +1,25 @@
+version: "3.8"
+
+services:
+  youtube-shorts-automation:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: youtube-shorts-automation
+    restart: unless-stopped
+    environment:
+      - TZ=America/Sao_Paulo
+      - PUID=1001
+      - PGID=999
+    volumes:
+      - ./youtube_uploader:/app/youtube_uploader:ro
+      - ./final:/app/final
+      - ./trabalho:/app/trabalho
+      - ./pasta do youtube:/app/fila
+    working_dir: /app/youtube_uploader
+    command: python3 /app/docker/run_daily.py
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
