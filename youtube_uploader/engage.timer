@@ -1,0 +1,11 @@
+[Unit]
+Description=Run engage_comments every 30 minutes
+Requires=engage.service
+
+[Timer]
+OnCalendar=*:0/30
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

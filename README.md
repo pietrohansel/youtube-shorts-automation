@@ -118,6 +118,10 @@ cd youtube_uploader
 
 # Responder comentários (requer reauth com youtube.force-ssl)
 .venv/bin/python engage_comments.py --run --max-comments 20
+
+# Timer de comentários (executa a cada 30 min)
+systemctl --user enable --now xracing-engage.timer
+journalctl --user -u xracing-engage -f  # logs
 ```
 
 ## Systemd timer (local)

@@ -26,7 +26,7 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent
 STATE_PATH = BASE_DIR / "engage_state.json"
 
-# Comentários-pergunta padronizados (rotacionam)
+# Comentários-pergunta padronizados (rotacionam por vídeo)
 COMMENT_TEMPLATES = [
     "Qual foi o susto mais assustador? 👇",
     "Você também teve um susto assim! Comenta aí!",
@@ -51,30 +51,90 @@ def load_state() -> dict:
             return json.loads(STATE_PATH.read_text(encoding="utf-8"))
         except:
             pass
-    return {"answered_video_ids": [], "last_run": None}
+    return {"answered_video_ids": [], "last_run": None, "daily_count": 0, "daily_date": None}
 
 
 def save_state(state: dict) -> None:
     STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2))
 
 
-def get_recent_videos(days: int = 2) -> list[str]:
-    """Retorna lista de video_ids publicados nos últimos N dias."""
-    state_path = BASE_DIR / "upload_state.json"
-    if not state_path.exists():
-        return []
-    state = json.loads(state_path.read_text(encoding="utf-8"))
-    uploads = state.get("uploads", {})
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    result = []
-    for fname, info in uploads.items():
-        try:
-            published = datetime.fromisoformat(info.get("uploaded_at", ""))
-            if published.replace(tzinfo=timezone.utc) > cutoff:
-                result.append(info.get("video_id"))
-        except:
-            pass
-    return result
+def get_daily_limit() -> int:
+    """Retorna limite diário de comentários (50 unidades cada, 10k/dia = 200)."""
+    return 200  # Seguro, deixa margem
+
+
+def check_daily_limit(state: dict) -> bool:
+    """Verifica se ainda há cota disponível hoje."""
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if state.get("daily_date") != today:
+        state["daily_date"] = today
+        state["daily_count"] = 0
+    return state["daily_count"] < get_daily_limit()
+
+
+def use_daily_quota(state: dict, count: int = 1) -> None:
+    """Consumir quota diária."""
+    state["daily_count"] = state.get("daily_count", 0) + count
+
+
+def get_published_videos(service, days: int = 7) -> list[dict]:
+    """Busca vídeos publicados (não rascunhos) nos últimos N dias."""
+    from googleapiclient.errors import HttpError
+
+    results = []
+    try:
+        # Listar playlists de uploads
+        playlists = service.playlists().list(
+            part="id,contentDetails",
+            mine=True,
+            maxResults=1
+        ).execute()
+
+        if not playlists.get("items"):
+            return results
+
+        playlist_id = playlists["items"][0]["id"]
+
+        # Buscar vídeos da playlist (máx 50 por chamada)
+        next_page = None
+        while len(results) < 100:  # limite razoável
+            resp = service.playlistItems().list(
+                part="snippet,contentDetails",
+                playlistId=playlist_id,
+                maxResults=50,
+                pageToken=next_page
+            ).execute()
+
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+            for item in resp.get("items", []):
+                video_id = item["contentDetails"]["videoId"]
+                published_at = item["contentDetails"]["videoPublishedAt"]
+
+                # Verificar se foi publicado recentemente
+                try:
+                    pub_ts = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                    if pub_ts > cutoff:
+                        title = item["snippet"]["title"]
+                        privacy = item["snippet"].get("privacyStatus", "public")
+                        # Só considerar vídeos publicados (não rascunhos)
+                        if privacy in ["public", "unlisted"]:
+                            results.append({
+                                "video_id": video_id,
+                                "title": title,
+                                "published_at": published_at
+                            })
+                except:
+                    pass
+
+            next_page = resp.get("nextPageToken")
+            if not next_page:
+                break
+
+    except HttpError as e:
+        print(f"Erro ao buscar vídeos: {e}")
+
+    return results
 
 
 def fetch_comments(video_id: str, service, limit: int = 25):
@@ -89,7 +149,8 @@ def fetch_comments(video_id: str, service, limit: int = 25):
         ).execute()
         return results.get("items", [])
     except HttpError as e:
-        print(f"    Erro ao buscar comentários: {e}")
+        # 403 = comments disabled ou vídeo privado
+        # 404 = vídeo não encontrado
         return []
 
 
@@ -108,7 +169,6 @@ def post_comment(video_id: str, text: str, service) -> bool:
         ).execute()
         return True
     except HttpError as e:
-        print(f"    Erro ao postar comentário: {e}")
         return False
 
 
@@ -127,7 +187,6 @@ def reply_to_comment(parent_id: str, text: str, service) -> bool:
         ).execute()
         return True
     except HttpError as e:
-        print(f"    Erro ao responder: {e}")
         return False
 
 
@@ -135,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", action="store_true", help="Executa respostas")
     ap.add_argument("--dry-run", action="store_true", help="Apenas simula")
-    ap.add_argument("--max-comments", type=int, default=20, help="Máximo de comentários a responder/dia")
+    ap.add_argument("--max-comments", type=int, default=20, help="Máximo de comentários a responder/hora")
     args = ap.parse_args(argv)
     do_run = args.run and not args.dry_run
 
@@ -144,51 +203,62 @@ def main(argv: list[str] | None = None) -> int:
 
     # Carregar estado
     state = load_state()
+
+    # Rate limiting: não rodar mais de 1 vez a cada 30 min
     if state.get("last_run"):
         last = datetime.fromisoformat(state["last_run"])
         since_last = datetime.now(timezone.utc) - last
-        if since_last < timedelta(hours=1):
-            print("Última execução foi há menos de 1h. Aguarde.")
+        if since_last < timedelta(minutes=30):
+            print(f"Última execução foi há {int(since_last.total_seconds() // 60)} min. Aguarde.")
             return 0
 
-    # Obter vídeos recentes
-    recent_ids = get_recent_videos(2)
-    if not recent_ids:
-        print("Nenhum vídeo recente encontrado.")
+    # Checar cota diária
+    if not check_daily_limit(state):
+        print("Limite diário de comentários atingido. Voltaremos amanhã.")
         return 0
-
-    print(f"Vídeos recentes: {len(recent_ids)}")
 
     # Autenticar
     try:
         service = up.get_service(interactive=False)
     except Exception as e:
         print(f"Erro de autenticação: {e}")
-        print("Faça reauth: python upload_shorts.py --auth")
         return 1
 
+    # Obter vídeos publicados recentemente
+    video_list = get_published_videos(service, days=7)
+    print(f"Vídeos publicados (últimos 7 dias): {len(video_list)}")
+
+    if not video_list:
+        print("Nenhum vídeo publicado recentemente.")
+        return 0
+
     answered = 0
-    for vid in recent_ids:
-        print(f"\n  Video: {vid}")
-        comments = fetch_comments(vid, service, limit=25)
+    for video_info in video_list[:10]:  # limitar a 10 vídeos por execução
+        video_id = video_info["video_id"]
+        title = video_info["title"][:50]
+        print(f"\n  Video: {video_id} - {title}...")
+        
+        comments = fetch_comments(video_id, service, limit=25)
 
         if not comments:
             # Postar comentário-pergunta se não houver comentários
             if answered < args.max_comments:
                 question = COMMENT_TEMPLATES[answered % len(COMMENT_TEMPLATES)]
                 print(f"    Postando pergunta: {question[:40]}...")
-                if do_run and post_comment(vid, question, service):
-                    unanswered = state.get("answered_video_ids", [])
-                    if vid not in unanswered:
-                        unanswered.append(vid)
-                        state["answered_video_ids"] = unanswered
-                        answered += 1
+                if do_run and post_comment(video_id, question, service):
+                    use_daily_quota(state, 1)
+                    answered += 1
+                    # Marcar que já postou pergunta
+                    answered_vids = state.get("question_posted", {})
+                    answered_vids[video_id] = True
+                    state["question_posted"] = answered_vids
             continue
 
         # Responder aos comentários não respondidos
         for item in comments:
             if answered >= args.max_comments:
                 break
+                
             comment = item["snippet"]["topLevelComment"]
             cid = comment["id"]
             author = comment["snippet"]["authorDisplayName"]
@@ -197,19 +267,20 @@ def main(argv: list[str] | None = None) -> int:
             # Verificar se já foi respondido
             reply_count = comment.get("snippet", {}).get("authorReplyCount", 0)
 
-            if reply_count == 0 and not any(cid.startswith(a) for a in state.get("answered_comments", [])):
+            if reply_count == 0 and cid not in state.get("answered_comments", []):
                 reply_template = REPLY_TEMPLATES[answered % len(REPLY_TEMPLATES)]
                 reply_text = f"@{author} {reply_template}"
                 print(f"    Responder a @{author}: {reply_text[:40]}...")
                 if do_run and reply_to_comment(cid, reply_text, service):
                     state.setdefault("answered_comments", []).append(cid)
+                    use_daily_quota(state, 1)
                     answered += 1
 
             state["last_run"] = datetime.now(timezone.utc).isoformat()
 
     if do_run:
         save_state(state)
-        print(f"\nComentários respondidos: {answered}")
+        print(f"\nComentários respondidos/atributos: {answered}")
 
     return 0
 

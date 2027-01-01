@@ -1,0 +1,14 @@
+[Unit]
+Description=Engage YouTube comments automatically
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/pietro/XracingClips
+ExecStart=/home/pietro/XracingClips/youtube_uploader/.venv/bin/python youtube_uploader/engage_comments.py --run --max-comments 20
+Environment=PATH=/home/pietro/XracingClips/youtube_uploader/.venv/bin
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
