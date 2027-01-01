@@ -69,20 +69,48 @@ VARIANTS = [
         "line2_color": (255, 71, 87),  # vermelho vibrante
         "line1_color": (255, 255, 255),  # branco
         "bg_overlay": 0.25,  # overlay escuro 25%
+        "vignette_color": (255, 20, 20),  # vinheta vermelha
     },
     {
         "name": "B",
         "line2_color": (255, 107, 53),  # laranja
         "line1_color": (255, 255, 255),
         "bg_overlay": 0.30,
+        "vignette_color": (255, 110, 0),  # vinheta laranja
     },
     {
         "name": "C",
         "line2_color": (255, 30, 86),  # fucsia
         "line1_color": (255, 255, 255),
         "bg_overlay": 0.22,
+        "vignette_color": (255, 0, 120),  # vinheta fucsia
     },
 ]
+
+
+def make_colored_vignette(size: tuple[int, int], color: tuple[int, int, int],
+                          max_alpha: int = 220) -> Image.Image:
+    """Cria vinheta colorida forte nas bordas que desaparece no centro."""
+    w, h = size
+    # Gerar em baixa resolução (rápido) e depois redimensionar
+    sw, sh = max(1, w // 8), max(1, h // 8)
+    mask = Image.new("L", (sw, sh), 0)
+    px = mask.load()
+    for y in range(sh):
+        for x in range(sw):
+            # distância normalizada até a borda mais próxima (0 = borda, 0.5 = centro)
+            dx = min(x / sw, (sw - 1 - x) / sw)
+            dy = min(y / sh, (sh - 1 - y) / sh)
+            d = min(dx, dy)
+            # intensidade cai da borda para o centro (0.40 = largura da vinheta)
+            t = max(0.0, 1.0 - d / 0.40)
+            t = t ** 2.0
+            px[x, y] = int(255 * t)
+    mask = mask.resize((w, h), Image.BICUBIC)
+    mask = mask.point(lambda v: int(v * max_alpha / 255))
+    overlay = Image.new("RGBA", (w, h), color + (0,))
+    overlay.putalpha(mask)
+    return overlay
 
 # Dimensões Shorts vertical (YouTube recomenda 1080x1920 para thumbs de Shorts)
 THUMB_WIDTH = 1080
@@ -133,11 +161,15 @@ def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict, caption_
     img = base_img.copy()
     img = img.resize((THUMB_WIDTH, THUMB_HEIGHT), Image.LANCZOS)
 
-    # Vinheta preta forte nas bordas (como na referência - 40% escuridão)
-    # Criar máscara de vinheta com degradê nas bordas
+    # Overlay escuro leve para contraste geral
     overlay = Image.new('RGBA', img.size, (0, 0, 0, int(100 * variant["bg_overlay"])))
     img_rgba = img.convert('RGBA')
     img_rgba = Image.alpha_composite(img_rgba, overlay)
+
+    # Vinheta COLORIDA forte nas bordas (cor da variante)
+    vig_color = variant.get("vignette_color", (255, 20, 20))
+    vignette = make_colored_vignette(img.size, vig_color, max_alpha=210)
+    img_rgba = Image.alpha_composite(img_rgba, vignette)
     img = img_rgba.convert('RGB')
 
     # Nitidez extra para match com referência
