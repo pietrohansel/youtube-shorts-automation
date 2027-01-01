@@ -123,10 +123,11 @@ def extract_peak_frame(video: Path, pre_seconds: float = 4.0) -> Path | None:
         return None
 
 
-def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict) -> Image.Image:
+def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict, caption_fade: bool = True) -> Image.Image:
     """Cria a thumbnail com estilo inspirado na referência:
     - Frame de vídeo como fundo com vinheta escura
     - Texto 2 linhas no terço superior (branco + cor destaque)
+    - Texto com fade/disolve (caption_fade=True)
     - Logo canto inferior direito
     """
     img = base_img.copy()
@@ -169,6 +170,27 @@ def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict) -> Image
     y2 = y1 + 140
     draw.text((x_center, y2), line2, font=fnt_small, fill=variant["line2_color"], stroke_fill="black", stroke_width=6, align="center")
 
+    # Adicionar legenda "escuta, susto, moto" com fade no canto inferior
+    if caption_fade:
+        # Texto pequeno com fundo semitransparente que some visualmente
+        draw_caption = get_font(36)
+        caption = "ESUTA • SUSTO • MOTO"
+        bbox_c = draw.textbbox((0, 0), caption, font=draw_caption)
+        cw = bbox_c[2] - bbox_c[0]
+        ch = bbox_c[3] - bbox_c[1]
+        
+        caption_x = (THUMB_WIDTH - cw) // 2
+        caption_y = THUMB_HEIGHT - 180  # 180px do final
+        
+        # Fundo com gradiente de opacidade (simula fade)
+        caption_bg = Image.new('RGBA', (cw + 40, ch + 20), (0, 0, 0, 80))
+        img_rgba = img.convert('RGBA')
+        img_rgba.paste(caption_bg, (caption_x - 20, caption_y - 10), caption_bg)
+        img = img_rgba.convert('RGB')
+        
+        draw2 = ImageDraw.Draw(img)
+        draw2.text((caption_x, caption_y), caption, font=draw_caption, fill=(200, 200, 200), stroke_fill="black", stroke_width=2)
+
     # Logo no canto inferior direito (se existir)
     logo_path = BASE_DIR.parent / "Imagens" / "Logos" / "xracing-icon.png"
     if logo_path.exists():
@@ -202,7 +224,7 @@ def generate_thumbnail_variant(frame_path: Path | None, video_name: str, phrase:
         # Fundo escuro sólido como fallback
         base_img = Image.new('RGB', (THUMB_WIDTH, THUMB_HEIGHT), (10, 10, 15))
 
-    img = create_thumbnail(base_img, phrase, variant)
+    img = create_thumbnail(base_img, phrase, variant, caption_fade=True)
     img.save(out_path, quality=90, optimize=True)
     print(f"  thumbnail {variant['name']}: {out_path.name}")
 
