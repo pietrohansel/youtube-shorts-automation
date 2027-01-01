@@ -33,6 +33,7 @@ CONFIG = {
     "min_gap_seconds": 25,
     "skip_start_seconds": 10,
     "skip_end_seconds": 45,
+    "captions_enabled": False,  # False = SEM legenda sobreposta na edição
     "caption_text": "SUSTO NA MOTO! 😱",
     "title_prefix": "Susto na moto",
     "cold_open_seconds": 0.0,  # 0 = desativado; 0.8–1.0 testado em A/B
@@ -187,19 +188,21 @@ def detect_peaks(clean: Path, duration: float, cfg: dict) -> list[float]:
     return [float(p) for p in picked]
 
 
-def make_clip(clean: Path, start: float, duration: float, caption: str, out: Path, cold_open: float = 0.0) -> None:
+def make_clip(clean: Path, start: float, duration: float, caption: str, out: Path,
+              cold_open: float = 0.0, captions_enabled: bool = False) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     # escape for drawtext
     def esc(s: str) -> str:
         return s.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
 
-    txt = esc(caption)
-    vf = (
-        "scale=-2:1920,crop=1080:1920,"
-        f"drawtext=text='{txt}':font='DejaVu Sans':fontcolor=yellow:fontsize=72:"
-        "borderw=4:bordercolor=black:shadowcolor=black@0.6:shadowx=2:shadowy=2:"
-        "x=(w-text_w)/2:y=h*0.72"
-    )
+    vf = "scale=-2:1920,crop=1080:1920"
+    if captions_enabled and caption:
+        txt = esc(caption)
+        vf += (
+            f",drawtext=text='{txt}':font='DejaVu Sans':fontcolor=yellow:fontsize=72:"
+            "borderw=4:bordercolor=black:shadowcolor=black@0.6:shadowx=2:shadowy=2:"
+            "x=(w-text_w)/2:y=h*0.72"
+        )
     cmd = [
         "ffmpeg", "-v", "error", "-y",
         "-ss", f"{start:.3f}", "-t", f"{duration:.3f}",
@@ -359,7 +362,8 @@ def process_url(url: str, cfg: dict, *, do_run: bool) -> list[Path]:
             continue
         log(f"  gerando clip {i}/{len(peaks)}: start={start:.1f}s dur={clip_dur:.1f}s -> {out.name}")
         if do_run:
-            make_clip(clean, start, clip_dur, str(cfg["caption_text"]), out)
+            make_clip(clean, start, clip_dur, str(cfg["caption_text"]), out,
+                      captions_enabled=bool(cfg.get("captions_enabled", False)))
             normalize_audio_inplace(out)
             size = out.stat().st_size / (1024 * 1024)
             log(f"    ok: {size:.1f} MB")
