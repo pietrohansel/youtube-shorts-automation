@@ -121,11 +121,11 @@ def extract_frame_ffmpeg(video: Path, out_frame: Path) -> None:
     except:
         timestamp = 5.0
 
-    subprocess.run([
-        "ffmpeg", "-y", "-ss", f"{timestamp:.3f}", "-i", str(video),
-        "-frames:v", "1", str(out_frame),
+    subprocess.run(
+        ["ffmpeg", "-y", "-ss", f"{timestamp:.3f}", "-i", str(video),
+         "-frames:v", "1", str(out_frame)],
         check=True,
-    ], check=True)
+    )
 
 
 def generate_thumbnails_for_video(mp4: Path, dry_run: bool = False) -> list[Path]:
