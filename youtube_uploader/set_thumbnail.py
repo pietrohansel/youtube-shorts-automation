@@ -28,6 +28,12 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent
 STATE_PATH = BASE_DIR / "upload_state.json"
 
+# O diretório final está no mesmo nível que youtube_uploader/
+# Se este script estiver sendo executado via symlink, usar o diretório real
+FINAL_DIR = Path("/home/pietro/Automações/Xracing Clips/final")
+if not FINAL_DIR.exists():
+    FINAL_DIR = BASE_DIR.parent / "final"
+
 
 def load_state() -> dict:
     if STATE_PATH.exists():
@@ -74,6 +80,7 @@ def get_scheduled_videos(service) -> list:
 def set_thumbnail(video_id: str, thumb_path: Path, service, dry_run: bool = False) -> bool:
     """Define thumbnail para um vídeo."""
     from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
 
     if not thumb_path.exists():
         print(f"  Thumbnail não encontrado: {thumb_path}")
@@ -84,7 +91,7 @@ def set_thumbnail(video_id: str, thumb_path: Path, service, dry_run: bool = Fals
         return True
 
     try:
-        media = up.MediaFileUpload(str(thumb_path), mimetype="image/jpeg")
+        media = MediaFileUpload(str(thumb_path), mimetype="image/jpeg")
         service.thumbnails().set(
             videoId=video_id,
             media_body=media
@@ -150,16 +157,23 @@ def main(argv: list[str] | None = None) -> int:
         try:
             scheduled = datetime.fromisoformat(publish_at)
             if scheduled > datetime.now(timezone.utc):
-                # Verificar se já tem thumbnail definida comparando com o file
-                thumb_file = BASE_DIR.parent / "final" / f"{fname}.thumb_{args.variant}.jpg"
+                # Procurar thumbnail pelo ID do vídeo
+                thumb_file = FINAL_DIR / f"{video_id}.thumb_{args.variant}.jpg"
+                
+                if not thumb_file.exists():
+                    thumb_file = FINAL_DIR / f"{fname.stem}.thumb_{args.variant}.jpg"
+                
                 if thumb_file.exists() and (args.video_id is None or args.video_id == video_id):
                     print(f"\n{fname}:")
                     if set_thumbnail(video_id, thumb_file, service, dry_run=args.dry_run):
                         processed += 1
                     if args.video_id == video_id:
                         break
-        except:
-            pass
+                elif args.video_id == video_id:
+                    print(f"Nenhuma thumbnail encontrada para {fname}")
+        except Exception as e:
+            if args.video_id:
+                print(f"Erro: {e}")
 
     print(f"\nTotal definidos: {processed}")
     return 0

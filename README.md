@@ -106,8 +106,11 @@ cd youtube_uploader
 # Gerar thumbnails A/B/C
 .venv/bin/python thumbnails.py --run
 
-# Definir thumbnails automatizados (escolha A, B ou C)
-.venv/bin/python set_thumbnail.py --variant=A
+# ⚠️ NOTA: Definição automática de thumbnails requer escopo 'youtube'
+# Se der erro de permissão, use as thumbnails geradas manualmente:
+# 1. Abra YouTube Studio → Conteúdo
+# 2. Para cada vídeo agendado, carregue: final/{video_id}.thumb_A.jpg, thumb_B.jpg ou thumb_C.jpg
+# 3. Variantes: A (dourado/vermelho), B (branco/laranja), C (laranja/fucsia)
 
 # Agendar os Shorts da pasta final/ nos horários configurados
 .venv/bin/python schedule_queue.py --dry-run
