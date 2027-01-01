@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Gera thumbnails 1280x720 para Shorts com 3 variantes A/B/C.
+"""Gera thumbnails 1080x1920 para Shorts com 3 variantes A/B/C.
 
 Uso:
   .venv/bin/python thumbnails.py --dry-run
   .venv/bin/python thumbnails.py --run
 
 Requer: Pillow (pip install Pillow)
+Formato: 1080x1920 vertical, JPG ≤2MB, otimizado para Shorts
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 try:
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 except ImportError:
     print("Instale Pillow: pip install Pillow")
     raise
@@ -27,126 +28,214 @@ BASE_DIR = Path(__file__).resolve().parent
 FINAL_DIR = BASE_DIR.parent / "final"
 STATE_PATH = BASE_DIR / "thumbnail_state.json"
 
-# Fonts disponíveis no sistema
-FONT_BOLD = "/usr/share/fonts/noto/NotoSerifTest-Bold.ttf"
+# Fontes
+FONT_CUSTOM = BASE_DIR / "assets" / "fonts" / "Anton.ttf"
+FONT_BOLD = "/usr/share/fonts/noto/NotoSerif-Bold.ttf"
 FONT_BOLD_FALLBACK = "/usr/share/fonts/noto/NotoSans-Bold.ttf"
 
 
 def get_font(size: int) -> ImageFont.FreeTypeFont:
     try:
-        return ImageFont.truetype(FONT_BOLD, size)
+        return ImageFont.truetype(str(FONT_CUSTOM), size)
     except OSError:
         try:
-            return ImageFont.truetype(FONT_BOLD_FALLBACK, size)
+            return ImageFont.truetype(FONT_BOLD, size)
         except OSError:
-            return ImageFont.load_default()
+            try:
+                return ImageFont.truetype(FONT_BOLD_FALLBACK, size)
+            except OSError:
+                return ImageFont.load_default()
 
 
+# Pool de frases dinâmicas - serão rotacionadas pelo índice do vídeo
+PHRASES = [
+    "DAVA PRA FUGIR?",
+    "QUASE BATEU!",
+    "OLHA ISSO!",
+    "SUSTO NA MOTO!",
+    "NIVELOU A ADRENALINA!",
+    "ELE ME ROUBOU, MAS...",
+    "ISSO PÔU ACABAR!",
+    "VOCÊ TAMBÉM?",
+    "FOI MAIS RÁPIDO QUE ELE",
+    "PREPAREI PARA ISSO!",
+]
+
+# Variantes com cores e posicionamento inspirados na referência
+# Baseado em frame preto com vinheta, texto 2 linhas, logo canto inferior direito
 VARIANTS = [
     {
         "name": "A",
-        "bg_color": "#1a1a1a",
-        "fg_color": "#FFD700",  # dourado
-        "accent": "#FF4757",  # vermelho vibrante
-        "emoji": "😱",
-        "template": "{emoji} {text}",
+        "line2_color": (255, 71, 87),  # vermelho vibrante
+        "line1_color": (255, 255, 255),  # branco
+        "bg_overlay": 0.25,  # overlay escuro 25%
     },
     {
         "name": "B",
-        "bg_color": "#0c0c0c",
-        "fg_color": "#FFFFFF",
-        "accent": "#FF6B35",  # laranja
-        "emoji": "🚨",
-        "template": "{emoji} {text}",
+        "line2_color": (255, 107, 53),  # laranja
+        "line1_color": (255, 255, 255),
+        "bg_overlay": 0.30,
     },
     {
         "name": "C",
-        "bg_color": "#0d0d0d",
-        "fg_color": "#FFA500",  # laranja
-        "accent": "#FF1E56",  # fucsia
-        "emoji": "🔥",
-        "template": "{emoji} {text}",
+        "line2_color": (255, 30, 86),  # fucsia
+        "line1_color": (255, 255, 255),
+        "bg_overlay": 0.22,
     },
 ]
 
-BASE_TEXT = "SUSTO NA MOTO!"
-BASE_WIDTH = 1280
-BASE_HEIGHT = 720
+# Dimensões Shorts vertical (YouTube recomenda 1080x1920 para thumbs de Shorts)
+THUMB_WIDTH = 1080
+THUMB_HEIGHT = 1920
+
+# Segurança: margem para evitar sobreposição com UI
+SAFE_TOP = 0.10  # 10%
+SAFE_BOTTOM = 0.20  # 20%
+SAFE_SIDES = 0.05  # 5%
 
 
-def generate_thumbnail_variant(base_image: Path, variant: dict, out_path: Path) -> None:
-    """Gera uma thumbnail com overlay de texto e cor de fundo."""
-    # Carregar imagem de fundo (ou criar se não existir)
-    if base_image.exists():
-        img = Image.open(base_image).convert("RGB")
-        img = img.resize((BASE_WIDTH, BASE_HEIGHT), Image.LANCZOS)
-    else:
-        img = Image.new("RGB", (BASE_WIDTH, BASE_HEIGHT), variant["bg_color"])
-
-    draw = ImageDraw.Draw(img)
-    fnt = get_font(96)
-    fnt_small = get_font(48)
-
-    text = variant["template"].format(emoji=variant["emoji"], text=BASE_TEXT)
-
-    # Texto principal centralizado
-    bbox = draw.textbbox((0, 0), text, font=fnt)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    x = (BASE_WIDTH - tw) // 2
-    y = (BASE_HEIGHT - th) // 2 - 60
-
-    # Sombra
-    draw.text((x + 3, y + 3), text, font=fnt, fill="black")
-
-    # Texto principal
-    draw.text((x, y), text, font=fnt, fill=variant["fg_color"])
-
-    # Hashtags menores embaixo
-    hashtags = "#Shorts #Moto #SustoNaMoto"
-    draw.text((40, BASE_HEIGHT - 80), hashtags, font=fnt_small, fill=variant["accent"])
-
-    img.save(out_path, quality=95)
-
-
-def extract_frame_ffmpeg(video: Path, out_frame: Path) -> None:
-    """Extrai um frame representativo do vídeo (meio)."""
+def extract_peak_frame(video: Path, pre_seconds: float = 4.0) -> Path | None:
+    """Extrai o frame do pico do susto (aproximadamente pre_seconds do início do clique)."""
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video)],
         capture_output=True, text=True
     )
     try:
         duration = float(probe.stdout.strip())
-        timestamp = duration * 0.5
+        # O pico do susto costuma estar em pre_seconds após o início do clique
+        timestamp = pre_seconds
+        if timestamp > duration:
+            timestamp = duration * 0.75
     except:
         timestamp = 5.0
 
-    subprocess.run(
-        ["ffmpeg", "-y", "-ss", f"{timestamp:.3f}", "-i", str(video),
-         "-frames:v", "1", str(out_frame)],
-        check=True,
-    )
+    tmp = video.with_suffix(".peak_frame.jpg")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", f"{timestamp:.3f}", "-i", str(video),
+             "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,eq=contrast=1.15:saturation=1.2",
+             "-frames:v", "1", str(tmp)],
+            check=True,
+            capture_output=True
+        )
+        return tmp if tmp.exists() else None
+    except subprocess.CalledProcessError:
+        return None
+
+
+def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict) -> Image.Image:
+    """Cria a thumbnail com estilo inspirado na referência:
+    - Frame de vídeo como fundo com vinheta escura
+    - Texto 2 linhas no terço superior (branco + cor destaque)
+    - Logo canto inferior direito
+    """
+    img = base_img.copy()
+    img = img.resize((THUMB_WIDTH, THUMB_HEIGHT), Image.LANCZOS)
+
+    # Vinheta preta nas bordas (30% escuridão)
+    overlay = Image.new('RGBA', img.size, (0, 0, 0, int(255 * variant["bg_overlay"])))
+    img = Image.alpha_composite(img.convert('RGBA'), overlay).convert('RGB')
+
+    # Sharpen leve para nitidez
+    img = img.filter(ImageFilter.UnsharpMask(radius=1, percent=150, threshold=3))
+
+    draw = ImageDraw.Draw(img)
+    fnt_big = get_font(120)  # linha 1
+    fnt_small = get_font(80)  # linha 2
+
+    # Dividir a frase em 2 partes (palavra-chave + complemento)
+    words = phrase.split()
+    mid = len(words) // 2
+    line1 = " ".join(words[:mid])
+    line2 = " ".join(words[mid:]) if mid > 0 else phrase
+
+    # Calcular posição: terço superior centralizado
+    bbox1 = draw.textbbox((0, 0), line1, font=fnt_big)
+    bbox2 = draw.textbbox((0, 0), line2, font=fnt_small)
+
+    tw1 = bbox1[2] - bbox1[0]
+    tw2 = bbox2[2] - bbox2[0]
+
+    # Largura total do bloco de texto
+    total_width = max(tw1, tw2 + 80)
+
+    x_center = (THUMB_WIDTH - total_width) // 2
+
+    # Linha 1 - mais alta, em cima
+    y1 = int(THUMB_HEIGHT * 0.25)
+    draw.text((x_center, y1), line1, font=fnt_big, fill=variant["line1_color"], stroke_fill="black", stroke_width=8)
+
+    # Linha 2 - menor, logo abaixo
+    y2 = y1 + 140
+    draw.text((x_center, y2), line2, font=fnt_small, fill=variant["line2_color"], stroke_fill="black", stroke_width=6, align="center")
+
+    # Logo no canto inferior direito (se existir)
+    logo_path = BASE_DIR.parent / "Imagens" / "Logos" / "xracing-icon.png"
+    if logo_path.exists():
+        logo = Image.open(logo_path).convert("RGBA")
+        logo = logo.resize((120, 120), Image.LANCZOS)
+        img_w, img_h = img.size
+        logo_x = img_w - logo.width - 40
+        logo_y = img_h - logo.height - 40
+
+        # Fundo circular preto para o logo
+        mask = Image.new('L', (logo.width + 40, logo.height + 40), 0)
+        draw_mask = ImageDraw.Draw(mask)
+        draw_mask.ellipse((0, 0, logo.width + 40, logo.height + 40), fill=255)
+        bg = Image.new('RGBA', (logo.width + 40, logo.height + 40), (0, 0, 0, 200))
+        bg.paste(logo, (20, 20, 20 + logo.width, 20 + logo.height), logo.convert('RGBA'))
+        img.paste(bg, (logo_x - 20, logo_y - 20), mask)
+
+    return img
+
+
+def generate_thumbnail_variant(frame_path: Path | None, video_name: str, phrase: str,
+                                variant: dict, out_path: Path, dry_run: bool = False) -> None:
+    """Gera uma thumbnail com frame de vídeo."""
+    if dry_run:
+        print(f"    thumbnail {variant['name']}: {out_path.name}")
+        return
+
+    if frame_path and frame_path.exists():
+        base_img = Image.open(frame_path)
+    else:
+        # Fundo escuro sólido como fallback
+        base_img = Image.new('RGB', (THUMB_WIDTH, THUMB_HEIGHT), (10, 10, 15))
+
+    img = create_thumbnail(base_img, phrase, variant)
+    img.save(out_path, quality=90, optimize=True)
+    print(f"  thumbnail {variant['name']}: {out_path.name}")
+
+
+def get_phrase_for_video(idx: int) -> str:
+    """Retorna frase baseada no índice do vídeo para A/B testing."""
+    return PHRASES[idx % len(PHRASES)]
 
 
 def generate_thumbnails_for_video(mp4: Path, dry_run: bool = False) -> list[Path]:
     """Gera até 3 thumbnails para um vídeo."""
     outputs = []
-    with tempfile.TemporaryDirectory() as tmpdir:
-        frame_path = Path(tmpdir) / "frame.jpg"
-        if not dry_run:
-            try:
-                extract_frame_ffmpeg(mp4, frame_path)
-            except:
-                pass  # usa fundo sólido
+    print(f"\n{mp4.name}:")
 
-        for v in VARIANTS:
-            out = mp4.with_suffix(f".thumb_{v['name']}.jpg")
-            if not dry_run:
-                generate_thumbnail_variant(frame_path if frame_path.exists() else None, v, out)
-                print(f"  thumbnail {v['name']}: {out.name}")
-            else:
-                print(f"  [dry-run] thumbnail {v['name']} -> {out.name}")
-            outputs.append(out)
+    # Extrair frame do pico do susto
+    frame_path = None
+    if not dry_run:
+        frame_path = extract_peak_frame(mp4)
+        if frame_path:
+            print(f"  Frame extraído: {frame_path.name}")
+
+    # Usar base_text do shorts_metadata ou gerar dinamicamente
+    phrase = get_phrase_for_video(hash(mp4.name) % len(PHRASES))
+
+    for v in VARIANTS:
+        out = mp4.with_suffix(f".thumb_{v['name']}.jpg")
+        generate_thumbnail_variant(frame_path, mp4.name, phrase, v, out, dry_run)
+        outputs.append(out)
+
+    # Limpar frame temporário
+    if frame_path and frame_path.exists():
+        frame_path.unlink(missing_ok=True)
+
     return outputs
 
 
@@ -166,29 +255,15 @@ def main(argv: list[str] | None = None) -> int:
         print("Nenhum vídeo em final/")
         return 0
 
-    # Carregar estado
-    state = {"generated": {}}
-    if STATE_PATH.exists():
-        try:
-            state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        except:
-            pass
-
     count = 0
     for mp4 in videos:
         if args.video and mp4.name != args.video:
             continue
         key = f"{mp4.stem}_thumbnails"
-        if key in state.get("generated", {}) and state["generated"][key] == "A":  # já gerado
-            continue
         print(f"\n{mp4.name}:")
         generate_thumbnails_for_video(mp4, dry_run=not do_run)
         if do_run:
-            state.setdefault("generated", {})[key] = "A"
             count += 1
-
-    if do_run:
-        STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2))
 
     print(f"\n{'[dry-run]' if not do_run else ''}Total processado: {count}")
     return 0

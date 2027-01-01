@@ -8,6 +8,7 @@ Uso:
   .venv/bin/python set_thumbnail.py --list       # lista vídeos agendados
 
 Requer escopo youtube.force-ssl (token já contém).
+Rate limiting: max 10 thumbnails/10min (YouTube limit)
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 try:
@@ -33,6 +35,11 @@ STATE_PATH = BASE_DIR / "upload_state.json"
 FINAL_DIR = Path("/home/pietro/Automações/Xracing Clips/final")
 if not FINAL_DIR.exists():
     FINAL_DIR = BASE_DIR.parent / "final"
+
+# Rate limiting: YouTube permite ~10 thumbnails a cada 10 minutos
+MAX_PERIOD = 10  # thumbnails
+RATE_WINDOW = 600  # 10 minutos em segundos
+BACKOFF_BASE = 60  # 1 minuto entre tentativas após 429
 
 
 def load_state() -> dict:
@@ -81,6 +88,7 @@ def set_thumbnail(video_id: str, thumb_path: Path, service, dry_run: bool = Fals
     """Define thumbnail para um vídeo."""
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
+    import time
 
     if not thumb_path.exists():
         print(f"  Thumbnail não encontrado: {thumb_path}")
@@ -90,17 +98,62 @@ def set_thumbnail(video_id: str, thumb_path: Path, service, dry_run: bool = Fals
         print(f"  [dry-run] Setaria: {video_id} → {thumb_path.name}")
         return True
 
-    try:
-        media = MediaFileUpload(str(thumb_path), mimetype="image/jpeg")
-        service.thumbnails().set(
-            videoId=video_id,
-            media_body=media
-        ).execute()
-        print(f"  ✓ Thumbnail definido: {thumb_path.name}")
-        return True
-    except HttpError as e:
-        print(f"  ✗ Erro: {e}")
-        return False
+    # Rate limiting: verificar se já passamos do limite
+    rate_state_path = BASE_DIR / "thumb_rate_state.json"
+    rate_state = {"uploads": [], "last_reset": datetime.now(timezone.utc).isoformat()}
+    if rate_state_path.exists():
+        try:
+            rate_state = json.loads(rate_state_path.read_text(encoding="utf-8"))
+        except:
+            pass
+
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(seconds=RATE_WINDOW)
+
+    # Limpar uploads fora da janela
+    rate_state["uploads"] = [u for u in rate_state.get("uploads", []) 
+                              if datetime.fromisoformat(u.get("timestamp", "")) > window_start]
+
+    if len(rate_state["uploads"]) >= MAX_PERIOD:
+        next_available = max([datetime.fromisoformat(u["timestamp"]) for u in rate_state["uploads"]] + [now])
+        wait_sec = (next_available + timedelta(seconds=RATE_WINDOW) - now).total_seconds()
+        print(f"  ⚠️ Rate limit atingido. Aguardar {int(wait_sec)}s...")
+        time.sleep(max(10, wait_sec + 5))
+        # Reset janela
+        rate_state["uploads"] = []
+
+    # Retry com backoff
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            media = MediaFileUpload(str(thumb_path), mimetype="image/jpeg")
+            service.thumbnails().set(
+                videoId=video_id,
+                media_body=media
+            ).execute()
+            
+            # Registrar upload
+            rate_state.setdefault("uploads", []).append({
+                "video_id": video_id,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            })
+            rate_state_path.write_text(json.dumps(rate_state, ensure_ascii=False, indent=2))
+            
+            print(f"  ✓ Thumbnail definido: {thumb_path.name}")
+            return True
+        except HttpError as e:
+            if e.resp.status == 429:  # Rate limit
+                wait = BACKOFF_BASE * (2 ** attempt)  # Backoff exponencial
+                print(f"  Rate limit ({e.resp.status}). Aguardar {wait}s...")
+                time.sleep(wait)
+            else:
+                print(f"  ✗ Erro: {e}")
+                return False
+        except Exception as e:
+            print(f"  ✗ Erro inesperado: {e}")
+            return False
+    
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
