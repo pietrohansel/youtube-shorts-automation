@@ -47,6 +47,19 @@ def get_font(size: int) -> ImageFont.FreeTypeFont:
                 return ImageFont.load_default()
 
 
+def fit_font(text: str, base_size: int, max_width: int) -> ImageFont.FreeTypeFont:
+    """Retorna uma fonte do tamanho base que cabe em max_width (reduz se precisar)."""
+    probe = ImageDraw.Draw(Image.new("L", (10, 10)))
+    size = base_size
+    while size > 20:
+        f = get_font(size)
+        bbox = probe.textbbox((0, 0), text, font=f)
+        if bbox[2] - bbox[0] <= max_width:
+            return f
+        size -= 4
+    return get_font(size)
+
+
 # Pool de frases dinâmicas - serão rotacionadas pelo índice do vídeo
 PHRASES = [
     "DAVA PRA FUGIR?",
@@ -105,12 +118,10 @@ def make_colored_vignette(size: tuple[int, int], color: tuple[int, int, int],
     px = mask.load()
     for y in range(sh):
         for x in range(sw):
-            # distância normalizada até a borda mais próxima (0 = borda, 0.5 = centro)
-            dx = min(x / sw, (sw - 1 - x) / sw)
+            # distância normalizada até a borda de cima/baixo (0 = borda, 0.5 = centro)
             dy = min(y / sh, (sh - 1 - y) / sh)
-            d = min(dx, dy)
             # intensidade cai da borda para o centro (0.12 = faixa fina na borda)
-            t = max(0.0, 1.0 - d / 0.12)
+            t = max(0.0, 1.0 - dy / 0.12)
             t = t ** 1.6
             px[x, y] = int(255 * t)
     mask = mask.resize((w, h), Image.BICUBIC)
@@ -189,8 +200,6 @@ def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict, caption_
     img = enhancer_sat.enhance(1.05)
 
     draw = ImageDraw.Draw(img)
-    fnt_big = get_font(120)  # linha 1
-    fnt_small = get_font(80)  # linha 2
 
     # Dividir a frase em 2 partes (palavra-chave + complemento)
     words = phrase.split()
@@ -198,38 +207,39 @@ def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict, caption_
     line1 = " ".join(words[:mid])
     line2 = " ".join(words[mid:]) if mid > 0 else phrase
 
-    # Calcular posição: terço superior centralizado
+    # Fontes grandes com auto-ajuste para caber na largura
+    max_text_width = int(THUMB_WIDTH * 0.92)
+    fnt_big = fit_font(line1, 170, max_text_width)   # linha 1
+    fnt_small = fit_font(line2, 120, max_text_width)  # linha 2
+
     bbox1 = draw.textbbox((0, 0), line1, font=fnt_big)
     bbox2 = draw.textbbox((0, 0), line2, font=fnt_small)
-
     tw1 = bbox1[2] - bbox1[0]
     tw2 = bbox2[2] - bbox2[0]
 
-    # Largura total do bloco de texto
-    total_width = max(tw1, tw2 + 80)
-
-    x_center = (THUMB_WIDTH - total_width) // 2
+    x1 = (THUMB_WIDTH - tw1) // 2
+    x2 = (THUMB_WIDTH - tw2) // 2
 
     # Linha 1 - mais alta, em cima, com SOMBRA PRETA atrás
-    y1 = int(THUMB_HEIGHT * 0.25)
-    shadow_offset = 8  # deslocamento da sombra
+    y1 = int(THUMB_HEIGHT * 0.22)
+    shadow_offset = 10  # deslocamento da sombra
     shadow_color = (0, 0, 0)
     # Sombra preta (offsets em 360° para parecer uma sombra sólida)
     for dx, dy in [(-shadow_offset, shadow_offset), (0, shadow_offset),
                    (shadow_offset, shadow_offset), (shadow_offset, 0),
                    (shadow_offset, -shadow_offset), (0, -shadow_offset),
                    (-shadow_offset, -shadow_offset), (-shadow_offset, 0)]:
-        draw.text((x_center + dx, y1 + dy), line1, font=fnt_big, fill=shadow_color)
-    draw.text((x_center, y1), line1, font=fnt_big, fill=variant["line1_color"], stroke_fill="black", stroke_width=8)
+        draw.text((x1 + dx, y1 + dy), line1, font=fnt_big, fill=shadow_color)
+    draw.text((x1, y1), line1, font=fnt_big, fill=variant["line1_color"], stroke_fill="black", stroke_width=8)
 
-    # Linha 2 - menor, logo abaixo, com SOMBRA PRETA atrás
-    y2 = y1 + 140
+    # Linha 2 - logo abaixo, com SOMBRA PRETA atrás
+    y2 = y1 + int(fnt_big.size * 0.95)
     for dx, dy in [(-shadow_offset, shadow_offset), (0, shadow_offset),
                    (shadow_offset, shadow_offset), (shadow_offset, 0),
                    (shadow_offset, -shadow_offset), (0, -shadow_offset),
                    (-shadow_offset, -shadow_offset), (-shadow_offset, 0)]:
-        draw.text((x_center + dx, y2 + dy), line2, font=fnt_small, fill=shadow_color)
-    draw.text((x_center, y2), line2, font=fnt_small, fill=variant["line2_color"], stroke_fill="black", stroke_width=6, align="center")
+        draw.text((x2 + dx, y2 + dy), line2, font=fnt_small, fill=shadow_color)
+    draw.text((x2, y2), line2, font=fnt_small, fill=variant["line2_color"], stroke_fill="black", stroke_width=6, align="center")
 
     # Adicionar legenda "escuta, susto, moto" com fade no canto inferior
     if caption_fade:
