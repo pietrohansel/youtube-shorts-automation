@@ -2,9 +2,9 @@
 """Define thumbnails automatizados para vídeos agendados.
 
 Uso:
-  .venv/bin/python set_thumbnail.py --variant=A   # usa thumb_A.jpg
-  .venv/bin/python set_thumbnail.py --variant=B   # usa thumb_B.jpg  
-  .venv/bin/python set_thumbnail.py --variant=C   # usa thumb_C.jpg
+  .venv/bin/python set_thumbnail.py --variant=A   # usa thumb_A.jpg (azul)
+  .venv/bin/python set_thumbnail.py --variant=B   # usa thumb_B.jpg (verde)  
+  .venv/bin/python set_thumbnail.py --variant=C   # usa thumb_C.jpg (vermelho)
   .venv/bin/python set_thumbnail.py --list       # lista vídeos agendados
 
 Requer escopo youtube.force-ssl (token já contém).
@@ -158,7 +158,7 @@ def set_thumbnail(video_id: str, thumb_path: Path, service, dry_run: bool = Fals
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variant", choices=["A", "B", "C"], help="Variante da thumbnail")
+    ap.add_argument("--variant", choices=["A", "B", "C", "D"], help="Variante da thumbnail")
     ap.add_argument("--list", action="store_true", help="Lista vídeos agendados")
     ap.add_argument("--dry-run", action="store_true", help="Apenas simula")
     ap.add_argument("--video-id", help="ID do vídeo específico")
@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not args.variant:
-        print("Especifique --variant A, B ou C")
+        print("Especifique --variant A, B, C ou D")
         return 1
 
     # Autenticar

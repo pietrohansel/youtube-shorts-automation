@@ -66,31 +66,38 @@ PHRASES = [
 VARIANTS = [
     {
         "name": "A",
-        "line2_color": (255, 71, 87),  # vermelho vibrante
+        "line2_color": (70, 170, 255),  # azul vibrante
         "line1_color": (255, 255, 255),  # branco
         "bg_overlay": 0.25,  # overlay escuro 25%
-        "vignette_color": (255, 20, 20),  # vinheta vermelha
+        "vignette_color": (0, 110, 255),  # vinheta azul
     },
     {
         "name": "B",
-        "line2_color": (255, 107, 53),  # laranja
+        "line2_color": (70, 230, 120),  # verde
         "line1_color": (255, 255, 255),
         "bg_overlay": 0.30,
-        "vignette_color": (255, 110, 0),  # vinheta laranja
+        "vignette_color": (0, 200, 70),  # vinheta verde
     },
     {
         "name": "C",
-        "line2_color": (255, 30, 86),  # fucsia
+        "line2_color": (255, 71, 87),  # vermelho vibrante
         "line1_color": (255, 255, 255),
         "bg_overlay": 0.22,
-        "vignette_color": (255, 0, 120),  # vinheta fucsia
+        "vignette_color": (255, 25, 25),  # vinheta vermelha
+    },
+    {
+        "name": "D",
+        "line2_color": (255, 220, 40),  # amarelo vibrante
+        "line1_color": (255, 255, 255),
+        "bg_overlay": 0.25,
+        "vignette_color": (255, 215, 0),  # vinheta amarela
     },
 ]
 
 
 def make_colored_vignette(size: tuple[int, int], color: tuple[int, int, int],
-                          max_alpha: int = 220) -> Image.Image:
-    """Cria vinheta colorida forte nas bordas que desaparece no centro."""
+                          max_alpha: int = 150) -> Image.Image:
+    """Cria vinheta colorida leve, apenas na borda, que desaparece no centro."""
     w, h = size
     # Gerar em baixa resolução (rápido) e depois redimensionar
     sw, sh = max(1, w // 8), max(1, h // 8)
@@ -102,9 +109,9 @@ def make_colored_vignette(size: tuple[int, int], color: tuple[int, int, int],
             dx = min(x / sw, (sw - 1 - x) / sw)
             dy = min(y / sh, (sh - 1 - y) / sh)
             d = min(dx, dy)
-            # intensidade cai da borda para o centro (0.40 = largura da vinheta)
-            t = max(0.0, 1.0 - d / 0.40)
-            t = t ** 2.0
+            # intensidade cai da borda para o centro (0.12 = faixa fina na borda)
+            t = max(0.0, 1.0 - d / 0.12)
+            t = t ** 1.6
             px[x, y] = int(255 * t)
     mask = mask.resize((w, h), Image.BICUBIC)
     mask = mask.point(lambda v: int(v * max_alpha / 255))
@@ -167,8 +174,8 @@ def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict, caption_
     img_rgba = Image.alpha_composite(img_rgba, overlay)
 
     # Vinheta COLORIDA forte nas bordas (cor da variante)
-    vig_color = variant.get("vignette_color", (255, 20, 20))
-    vignette = make_colored_vignette(img.size, vig_color, max_alpha=210)
+    vig_color = variant.get("vignette_color", (0, 110, 255))
+    vignette = make_colored_vignette(img.size, vig_color, max_alpha=150)
     img_rgba = Image.alpha_composite(img_rgba, vignette)
     img = img_rgba.convert('RGB')
 
