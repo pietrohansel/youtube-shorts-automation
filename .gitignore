@@ -10,6 +10,8 @@ shorts_metadata.json
 upload_state.json
 schedule_state.json
 auto_process_state.json
+engage_state.json
+thumbnail_state.json
 *.log
 
 # Fila real de links (use links.example.txt como modelo)
@@ -32,6 +34,7 @@ backups/
 *.webm
 *.wav
 *.mp3
+*.thumb_*.jpg
 
 # Sistema
 .DS_Store

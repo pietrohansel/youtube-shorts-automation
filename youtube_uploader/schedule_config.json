@@ -1,6 +1,6 @@
 {
   "videos_dir": "../final",
-  "times": ["07:00", "12:00", "19:00"],
+  "times": ["06:43", "14:29", "18:58", "22:30"],
   "timezone": "-03:00",
   "start_date": null,
   "delete_after_schedule": true,

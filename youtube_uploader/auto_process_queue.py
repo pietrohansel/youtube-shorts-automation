@@ -29,12 +29,14 @@ STATE_FILE = BASE_DIR / "auto_process_state.json"
 CONFIG = {
     "clips_per_video": 3,
     "clip_seconds": 20,
-    "pre_seconds": 8,
+    "pre_seconds": 5,
     "min_gap_seconds": 25,
-    "skip_start_seconds": 15,
+    "skip_start_seconds": 10,
     "skip_end_seconds": 45,
     "caption_text": "SUSTO NA MOTO! 😱",
     "title_prefix": "Susto na moto",
+    "cold_open_seconds": 0.0,  # 0 = desativado; 0.8–1.0 testado em A/B
+    "cold_open_enabled": False,
 }
 
 
@@ -185,7 +187,7 @@ def detect_peaks(clean: Path, duration: float, cfg: dict) -> list[float]:
     return [float(p) for p in picked]
 
 
-def make_clip(clean: Path, start: float, duration: float, caption: str, out: Path) -> None:
+def make_clip(clean: Path, start: float, duration: float, caption: str, out: Path, cold_open: float = 0.0) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     # escape for drawtext
     def esc(s: str) -> str:
@@ -211,7 +213,38 @@ def make_clip(clean: Path, start: float, duration: float, caption: str, out: Pat
         "-pix_fmt", "yuv420p",
         str(out),
     ]
-    run(cmd)
+    if cold_open and cold_open > 0:
+        # cold-open: extrair um flash rápido do pico (antes do susto) e colocar no início
+        flash_dur = min(0.8, duration)  # flash máximo 0.8s
+        tmp1 = out.with_suffix(".part1.mp4")
+        tmp_flash = out.with_suffix(".flash.mp4")
+        tmp_out = out.with_suffix(".tmp.mp4")
+        # extrair o trecho normal com drawtext
+        run(cmd)
+        # extrair flash: 0.5–1.5s antes do início do clique (momento do susto)
+        flash_start = max(0, start + 1.0)
+        run([
+            "ffmpeg", "-v", "error", "-y",
+            "-ss", f"{flash_start:.3f}", "-t", f"{flash_dur:.3f}",
+            "-i", str(clean),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            str(tmp_flash),
+        ])
+        # concatenar: flash + clip normal
+        concat_list = out.parent / "concat_list.txt"
+        concat_list.write_text(f"file '{tmp1}'\nfile '{tmp_flash}'\n", encoding="utf-8")
+        run([
+            "ffmpeg", "-v", "error", "-y",
+            "-f", "concat", "-safe", "0",
+            "-i", str(concat_list),
+            "-c", "copy", str(tmp_out),
+        ])
+        tmp_out.replace(out)
+        # limpar temporários
+        for t in [tmp1, tmp_flash, concat_list]:
+            t.unlink(missing_ok=True)
+    else:
+        run(cmd)
 
 
 def normalize_audio_inplace(path: Path) -> None:
@@ -265,18 +298,32 @@ def register_metadata(outputs: list[Path], source_title: str, cfg: dict) -> None
     videos = meta.setdefault("videos", [])
     existing = {v.get("file") for v in videos if isinstance(v, dict)}
     changed = False
+    # templates de título variados
+    title_templates = [
+        "MUITO GROSO! {title} 😱 #{num} #Shorts",
+        "Quase bateu! 🚨 {title} #{num} #Shorts",
+        "OLHA ISSO! 🔥 {title} #{num} #Shorts",
+        "Ele perguntou se tava filmando… e esqueceu da curva 🤣 {title} #{num} #Shorts",
+    ]
+    # hashtags otimizadas (nicho moto/trânsito)
+    default_tags = ["moto", "sustosdemoto", "motovlog", "transito", "shorts", "duasrodas", "duasrodasbrasil", "pilotagemurbana"]
+
     for i, out in enumerate(outputs, start=1):
         if out.name in existing:
             continue
         base = source_title.strip() or "Susto na moto"
-        title = f"{cfg.get('title_prefix','Susto na moto')} 😱 | {base} #{i} #Shorts"
+        # limitar base a 45 chars para ajustar no título
+        if len(base) > 45:
+            base = base[:45].rsplit(" ", 1)[0] + "..."
+        title_tmpl = title_templates[(i - 1) % len(title_templates)]
+        title = title_tmpl.format(title=base, num=i)
         if len(title) > 100:
-            title = f"{cfg.get('title_prefix','Susto na moto')} 😱 #{i} #Shorts"
+            title = f"Susto na moto 😱 #{i} #Shorts"
         videos.append({
             "file": out.name,
             "title": title,
             "description": meta.get("defaults", {}).get("description") or "Sustos de moto. #shorts",
-            "tags": ["moto", "sustosdemoto", "motovlog", "transito", "shorts"],
+            "tags": default_tags,
             "publish_at": None
         })
         changed = True
