@@ -29,7 +29,7 @@ FINAL_DIR = BASE_DIR.parent / "final"
 STATE_PATH = BASE_DIR / "thumbnail_state.json"
 
 # Fontes
-FONT_CUSTOM = BASE_DIR / "assets" / "fonts" / "Anton.ttf"
+FONT_CUSTOM = BASE_DIR / "assets" / "fonts" / "AsphalticGrain.ttf"
 FONT_BOLD = "/usr/share/fonts/noto/NotoSerif-Bold.ttf"
 FONT_BOLD_FALLBACK = "/usr/share/fonts/noto/NotoSans-Bold.ttf"
 
@@ -133,12 +133,21 @@ def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict, caption_
     img = base_img.copy()
     img = img.resize((THUMB_WIDTH, THUMB_HEIGHT), Image.LANCZOS)
 
-    # Vinheta preta nas bordas (30% escuridão)
-    overlay = Image.new('RGBA', img.size, (0, 0, 0, int(255 * variant["bg_overlay"])))
-    img = Image.alpha_composite(img.convert('RGBA'), overlay).convert('RGB')
+    # Vinheta preta forte nas bordas (como na referência - 40% escuridão)
+    # Criar máscara de vinheta com degradê nas bordas
+    overlay = Image.new('RGBA', img.size, (0, 0, 0, int(100 * variant["bg_overlay"])))
+    img_rgba = img.convert('RGBA')
+    img_rgba = Image.alpha_composite(img_rgba, overlay)
+    img = img_rgba.convert('RGB')
 
-    # Sharpen leve para nitidez
-    img = img.filter(ImageFilter.UnsharpMask(radius=1, percent=150, threshold=3))
+    # Nitidez extra para match com referência
+    img = img.filter(ImageFilter.UnsharpMask(radius=1.5, percent=200, threshold=2))
+    
+    # Aumentar contraste e saturação levemente
+    enhancer = ImageEnhance.Contrast(img)
+    img = enhancer.enhance(1.1)
+    enhancer_sat = ImageEnhance.Color(img)
+    img = enhancer_sat.enhance(1.05)
 
     draw = ImageDraw.Draw(img)
     fnt_big = get_font(120)  # linha 1
@@ -162,19 +171,32 @@ def create_thumbnail(base_img: Image.Image, phrase: str, variant: dict, caption_
 
     x_center = (THUMB_WIDTH - total_width) // 2
 
-    # Linha 1 - mais alta, em cima
+    # Linha 1 - mais alta, em cima, com SOMBRA PRETA atrás
     y1 = int(THUMB_HEIGHT * 0.25)
+    shadow_offset = 8  # deslocamento da sombra
+    shadow_color = (0, 0, 0)
+    # Sombra preta (offsets em 360° para parecer uma sombra sólida)
+    for dx, dy in [(-shadow_offset, shadow_offset), (0, shadow_offset),
+                   (shadow_offset, shadow_offset), (shadow_offset, 0),
+                   (shadow_offset, -shadow_offset), (0, -shadow_offset),
+                   (-shadow_offset, -shadow_offset), (-shadow_offset, 0)]:
+        draw.text((x_center + dx, y1 + dy), line1, font=fnt_big, fill=shadow_color)
     draw.text((x_center, y1), line1, font=fnt_big, fill=variant["line1_color"], stroke_fill="black", stroke_width=8)
 
-    # Linha 2 - menor, logo abaixo
+    # Linha 2 - menor, logo abaixo, com SOMBRA PRETA atrás
     y2 = y1 + 140
+    for dx, dy in [(-shadow_offset, shadow_offset), (0, shadow_offset),
+                   (shadow_offset, shadow_offset), (shadow_offset, 0),
+                   (shadow_offset, -shadow_offset), (0, -shadow_offset),
+                   (-shadow_offset, -shadow_offset), (-shadow_offset, 0)]:
+        draw.text((x_center + dx, y2 + dy), line2, font=fnt_small, fill=shadow_color)
     draw.text((x_center, y2), line2, font=fnt_small, fill=variant["line2_color"], stroke_fill="black", stroke_width=6, align="center")
 
     # Adicionar legenda "escuta, susto, moto" com fade no canto inferior
     if caption_fade:
         # Texto pequeno com fundo semitransparente que some visualmente
         draw_caption = get_font(36)
-        caption = "ESUTA • SUSTO • MOTO"
+        caption = "ESCUTA / SUSTO / MOTO"
         bbox_c = draw.textbbox((0, 0), caption, font=draw_caption)
         cw = bbox_c[2] - bbox_c[0]
         ch = bbox_c[3] - bbox_c[1]
