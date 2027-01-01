@@ -26,6 +26,7 @@ Automação em Python para transformar uma fila de links de vídeos em Shorts ve
     ├── schedule_queue.py
     ├── upload_shorts.py
     ├── thumbnails.py           # ← novos: geração A/B/C de thumbnails
+    ├── set_thumbnail.py        # ← novo: define thumbnails via API
     ├── engage_comments.py      # ← novos: respostas automáticas a comentários
     ├── schedule_config.json
     ├── shorts_metadata.example.json
@@ -104,6 +105,9 @@ cd youtube_uploader
 
 # Gerar thumbnails A/B/C
 .venv/bin/python thumbnails.py --run
+
+# Definir thumbnails automatizados (escolha A, B ou C)
+.venv/bin/python set_thumbnail.py --variant=A
 
 # Agendar os Shorts da pasta final/ nos horários configurados
 .venv/bin/python schedule_queue.py --dry-run

@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Define thumbnails automatizados para vídeos agendados.
+
+Uso:
+  .venv/bin/python set_thumbnail.py --variant=A   # usa thumb_A.jpg
+  .venv/bin/python set_thumbnail.py --variant=B   # usa thumb_B.jpg  
+  .venv/bin/python set_thumbnail.py --variant=C   # usa thumb_C.jpg
+  .venv/bin/python set_thumbnail.py --list       # lista vídeos agendados
+
+Requer escopo youtube.force-ssl (token já contém).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    import upload_shorts as up
+except ImportError:
+    print("Execute a partir do diretório youtube_uploader/")
+    sys.exit(1)
+
+BASE_DIR = Path(__file__).resolve().parent
+STATE_PATH = BASE_DIR / "upload_state.json"
+
+
+def load_state() -> dict:
+    if STATE_PATH.exists():
+        return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    return {"uploads": {}}
+
+
+def get_scheduled_videos(service) -> list:
+    """Busca vídeos agendados que ainda não têm thumbnail definida."""
+    from googleapiclient.errors import HttpError
+
+    results = []
+    try:
+        page_token = None
+        while True:
+            resp = service.search().list(
+                part="id,snippet",
+                forUsername=None,
+                relatedToVideoId=None,
+                channelId=None,
+                order="date",
+                pageToken=page_token,
+                maxResults=50,
+            ).execute()
+
+            for item in resp.get("items", []):
+                if item.get("snippet", {}).get("scheduledTime"):
+                    vid_id = item["id"]["videoId"]
+                    results.append({
+                        "video_id": vid_id,
+                        "title": item.get("snippet", {}).get("title", ""),
+                        "scheduled": item.get("snippet", {}).get("scheduledTime", ""),
+                    })
+
+            page_token = resp.get("nextPageToken")
+            if not page_token:
+                break
+    except HttpError as e:
+        print(f"Erro ao buscar vídeos: {e}")
+
+    return results
+
+
+def set_thumbnail(video_id: str, thumb_path: Path, service, dry_run: bool = False) -> bool:
+    """Define thumbnail para um vídeo."""
+    from googleapiclient.errors import HttpError
+
+    if not thumb_path.exists():
+        print(f"  Thumbnail não encontrado: {thumb_path}")
+        return False
+
+    if dry_run:
+        print(f"  [dry-run] Setaria: {video_id} → {thumb_path.name}")
+        return True
+
+    try:
+        media = up.MediaFileUpload(str(thumb_path), mimetype="image/jpeg")
+        service.thumbnails().set(
+            videoId=video_id,
+            media_body=media
+        ).execute()
+        print(f"  ✓ Thumbnail definido: {thumb_path.name}")
+        return True
+    except HttpError as e:
+        print(f"  ✗ Erro: {e}")
+        return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--variant", choices=["A", "B", "C"], help="Variante da thumbnail")
+    ap.add_argument("--list", action="store_true", help="Lista vídeos agendados")
+    ap.add_argument("--dry-run", action="store_true", help="Apenas simula")
+    ap.add_argument("--video-id", help="ID do vídeo específico")
+    args = ap.parse_args(argv)
+
+    if not args.variant and not args.list:
+        ap.print_help()
+        return 1
+
+    # Carregar estado de uploads
+    state = load_state()
+    uploads = state.get("uploads", {})
+
+    if args.list:
+        print("Vídeos agendados (com prazo futuro):")
+        now = datetime.now(timezone.utc)
+        for fname, info in sorted(uploads.items(), key=lambda x: x[1].get("publish_at", "")):
+            pub_at = info.get("publish_at", "")
+            if pub_at:
+                try:
+                    scheduled = datetime.fromisoformat(pub_at)
+                    if scheduled > now:
+                        print(f"  {info.get('video_id')}: {info.get('title', '')[:50]}...")
+                except:
+                    pass
+        return 0
+
+    if not args.variant:
+        print("Especifique --variant A, B ou C")
+        return 1
+
+    # Autenticar
+    try:
+        service = up.get_service(interactive=False)
+    except Exception as e:
+        print(f"Erro de autenticação: {e}")
+        return 1
+
+    # Processar
+    processed = 0
+    for fname, info in uploads.items():
+        video_id = info.get("video_id")
+        publish_at = info.get("publish_at", "")
+
+        if not video_id or not publish_at:
+            continue
+
+        # Verificar se ainda não foi publicado
+        try:
+            scheduled = datetime.fromisoformat(publish_at)
+            if scheduled > datetime.now(timezone.utc):
+                # Verificar se já tem thumbnail definida comparando com o file
+                thumb_file = BASE_DIR.parent / "final" / f"{fname}.thumb_{args.variant}.jpg"
+                if thumb_file.exists() and (args.video_id is None or args.video_id == video_id):
+                    print(f"\n{fname}:")
+                    if set_thumbnail(video_id, thumb_file, service, dry_run=args.dry_run):
+                        processed += 1
+                    if args.video_id == video_id:
+                        break
+        except:
+            pass
+
+    print(f"\nTotal definidos: {processed}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
